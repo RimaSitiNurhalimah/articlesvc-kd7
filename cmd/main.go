@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"time"
+	"context"
 
 	"articlesvc-kd7/internal/cache"
 	"articlesvc-kd7/internal/config"
@@ -13,6 +14,23 @@ import (
 	"articlesvc-kd7/internal/repository"
 	"articlesvc-kd7/internal/service"
 )
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(status int) {
+	r.status = status
+	r.ResponseWriter.WriteHeader(status)
+}
+
+func (r *statusRecorder) Write(data []byte) (int, error) {
+	if r.status == 0 {
+		r.WriteHeader(http.StatusOK)
+	}
+	return r.ResponseWriter.Write(data)
+}
 
 func main() {
 	cfg := config.Load()
@@ -60,28 +78,62 @@ func main() {
 	})
 
 	// Health check
+	
+	// Health check
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
 
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+
+		if err := db.Ping(ctx); err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte(`{"status":"unhealthy","database":"disconnected"}`))
+			return
+		}
+
+		if err := redisClient.Ping(ctx).Err(); err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte(`{"status":"unhealthy","redis":"disconnected"}`))
+			return
+		}
+
 		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"status":"healthy"}`))
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{"status":"healthy","database":"connected","redis":"connected"}`))
 	})
 
+
+	
 	// Logging request
 	loggedMux := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		mux.ServeHTTP(w, r)
+
+		recorder := &statusRecorder{
+			ResponseWriter: w,
+		}
+
+		mux.ServeHTTP(recorder, r)
+
+		status := recorder.status
+		if status == 0 {
+			status = http.StatusOK
+		}
 
 		slog.Info(
 			"HTTP request",
 			"method", r.Method,
 			"path", r.URL.Path,
+			"status", status,
 			"duration", time.Since(start).String(),
 		)
 	})
+
 
 	// Menjalankan server
 	server := &http.Server{
