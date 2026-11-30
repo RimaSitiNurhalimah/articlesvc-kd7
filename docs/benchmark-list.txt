@@ -1,0 +1,27 @@
+﻿                                                                               QUERY PLAN                                                                                
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=0.95..3.56 rows=10 width=184) (actual time=0.522..0.526 rows=10 loops=1)
+   Buffers: shared hit=24
+   ->  Incremental Sort  (cost=0.95..261364.04 rows=1000001 width=184) (actual time=0.521..0.523 rows=10 loops=1)
+         Sort Key: ar.created_at DESC, ar.id DESC
+         Presorted Key: ar.created_at
+         Full-sort Groups: 1  Sort Method: quicksort  Average Memory: 27kB  Peak Memory: 27kB
+         Buffers: shared hit=24
+         ->  Nested Loop  (cost=0.72..216363.99 rows=1000001 width=184) (actual time=0.430..0.454 rows=11 loops=1)
+               Buffers: shared hit=15
+               ->  Index Scan using idx_articles_created_at on articles_kd7 ar  (cost=0.42..188678.02 rows=1000001 width=167) (actual time=0.015..0.029 rows=11 loops=1)
+                     Buffers: shared hit=12
+               ->  Memoize  (cost=0.30..0.31 rows=1 width=25) (actual time=0.038..0.038 rows=1 loops=11)
+                     Cache Key: ar.author_id
+                     Cache Mode: logical
+                     Hits: 10  Misses: 1  Evictions: 0  Overflows: 0  Memory Usage: 1kB
+                     Buffers: shared hit=3
+                     ->  Index Scan using authors_pkey on authors au  (cost=0.29..0.30 rows=1 width=25) (actual time=0.024..0.024 rows=1 loops=1)
+                           Index Cond: (id = ar.author_id)
+                           Buffers: shared hit=3
+ Planning:
+   Buffers: shared hit=216
+ Planning Time: 1.567 ms
+ Execution Time: 0.723 ms
+(23 rows)
+

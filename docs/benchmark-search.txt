@@ -1,0 +1,15 @@
+﻿                                                                    QUERY PLAN                                                                    
+--------------------------------------------------------------------------------------------------------------------------------------------------
+ Bitmap Heap Scan on articles_kd7  (cost=3379.96..65165.55 rows=498367 width=40) (actual time=102.029..1113.857 rows=500000 loops=1)
+   Recheck Cond: (search_vector @@ '''optimization'''::tsquery)
+   Heap Blocks: exact=55556
+   Buffers: shared hit=13 read=55628
+   ->  Bitmap Index Scan on idx_articles_search_vector  (cost=0.00..3255.37 rows=498367 width=0) (actual time=84.677..84.678 rows=500000 loops=1)
+         Index Cond: (search_vector @@ '''optimization'''::tsquery)
+         Buffers: shared hit=2 read=83
+ Planning:
+   Buffers: shared hit=130 read=1
+ Planning Time: 0.983 ms
+ Execution Time: 1151.829 ms
+(11 rows)
+
