@@ -57,6 +57,7 @@ func TestArticleAPIIntegration(t *testing.T) {
 		jsonBody, _ := json.Marshal(body)
 		req := httptest.NewRequest(http.MethodPost, "/articles", bytes.NewBuffer(jsonBody))
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "integration-test-create-001")
 
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)

@@ -10,10 +10,13 @@ import (
 
 	"articlesvc-kd7/internal/model"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 )
+
+var ErrIdempotencyConflict = errors.New("Idempotency-Key sudah digunakan untuk request berbeda")
 
 type ArticleRepository struct {
 	DB    *pgxpool.Pool
@@ -30,12 +33,85 @@ func (r *ArticleRepository) SetRedis(client *redis.Client) {
 	r.Redis = client
 }
 
-// Menyimpan artikel baru
+// Membuat artikel dengan transaksi dan idempotency.
 func (r *ArticleRepository) CreateArticle(
 	ctx context.Context,
 	article model.Article,
-) (*model.Article, error) {
+	idempotencyKey string,
+) (*model.Article, bool, error) {
 
+	requestData, err := json.Marshal(struct {
+		Title    string `json:"title"`
+		Body     string `json:"body"`
+		AuthorID int64  `json:"author_id"`
+	}{
+		Title:    article.Title,
+		Body:     article.Body,
+		AuthorID: article.AuthorID,
+	})
+	if err != nil {
+		return nil, false, fmt.Errorf("gagal membuat hash request: %w", err)
+	}
+
+	requestHash := fmt.Sprintf("%x", sha256.Sum256(requestData))
+
+	tx, err := r.DB.Begin(ctx)
+	if err != nil {
+		return nil, false, fmt.Errorf("gagal memulai transaksi: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	// Mencoba mendaftarkan idempotency key.
+	var insertedKey string
+
+	err = tx.QueryRow(ctx, `
+		INSERT INTO idempotency_keys (idempotency_key, request_hash)
+		VALUES ($1, $2)
+		ON CONFLICT (idempotency_key) DO NOTHING
+		RETURNING idempotency_key
+	`, idempotencyKey, requestHash).Scan(&insertedKey)
+
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Key sudah pernah digunakan.
+		var storedHash string
+		var responseBody []byte
+
+		err = tx.QueryRow(ctx, `
+			SELECT request_hash, response_body
+			FROM idempotency_keys
+			WHERE idempotency_key = $1
+			FOR UPDATE
+		`, idempotencyKey).Scan(&storedHash, &responseBody)
+
+		if err != nil {
+			return nil, false, fmt.Errorf("gagal memeriksa idempotency key: %w", err)
+		}
+
+		if storedHash != requestHash {
+			return nil, false, ErrIdempotencyConflict
+		}
+
+		if len(responseBody) == 0 {
+			return nil, false, errors.New("respons idempotency belum tersedia")
+		}
+
+		var previousArticle model.Article
+		if err := json.Unmarshal(responseBody, &previousArticle); err != nil {
+			return nil, false, fmt.Errorf("gagal membaca respons sebelumnya: %w", err)
+		}
+
+		if err := tx.Commit(ctx); err != nil {
+			return nil, false, fmt.Errorf("gagal menyelesaikan transaksi: %w", err)
+		}
+
+		return &previousArticle, false, nil
+	}
+
+	if err != nil {
+		return nil, false, fmt.Errorf("gagal menyimpan idempotency key: %w", err)
+	}
+
+	// Membuat artikel baru.
 	query := `
 		INSERT INTO articles_kd7 (title, body, author_id)
 		VALUES ($1, $2, $3)
@@ -44,7 +120,7 @@ func (r *ArticleRepository) CreateArticle(
 
 	var result model.Article
 
-	err := r.DB.QueryRow(
+	err = tx.QueryRow(
 		ctx,
 		query,
 		article.Title,
@@ -64,22 +140,43 @@ func (r *ArticleRepository) CreateArticle(
 		if errors.As(err, &pgErr) {
 			if pgErr.Code == "23503" &&
 				pgErr.ConstraintName == "fk_articles_author" {
-				return nil, errors.New("Author tidak ditemukan")
+				return nil, false, errors.New("Author tidak ditemukan")
 			}
 		}
 
-		return nil, fmt.Errorf("gagal menyimpan artikel: %w", err)
+		return nil, false, fmt.Errorf("gagal menyimpan artikel: %w", err)
 	}
 
-	// Perbarui versi cache setelah artikel berhasil dibuat.
+	// Menyimpan respons artikel pada idempotency key.
+	responseBody, err := json.Marshal(result)
+	if err != nil {
+		return nil, false, fmt.Errorf("gagal membuat respons artikel: %w", err)
+	}
+
+	_, err = tx.Exec(ctx, `
+		UPDATE idempotency_keys
+		SET response_body = $1, response_status = $2
+		WHERE idempotency_key = $3
+	`, responseBody, 201, idempotencyKey)
+
+	if err != nil {
+		return nil, false, fmt.Errorf("gagal menyimpan respons idempotency: %w", err)
+	}
+
+	// Artikel dan idempotency key disimpan secara bersamaan.
+	if err := tx.Commit(ctx); err != nil {
+		return nil, false, fmt.Errorf("gagal menyelesaikan transaksi: %w", err)
+	}
+
+	// Perbarui versi cache setelah transaksi berhasil.
 	if r.Redis != nil {
 		_ = r.Redis.Incr(ctx, "articles:cache:version").Err()
 	}
 
-	return &result, nil
+	return &result, true, nil
 }
 
-// Mengambil daftar artikel dengan Redis Cache
+// Mengambil daftar artikel dengan Redis Cache.
 func (r *ArticleRepository) ListArticles(
 	ctx context.Context,
 	keyword string,
@@ -91,7 +188,6 @@ func (r *ArticleRepository) ListArticles(
 	cacheVersion := "0"
 	cacheAvailable := false
 
-	// Memeriksa versi cache di Redis.
 	if r.Redis != nil {
 		version, err := r.Redis.Get(
 			ctx,
@@ -106,7 +202,6 @@ func (r *ArticleRepository) ListArticles(
 		}
 	}
 
-	// Membuat key cache berdasarkan parameter pencarian.
 	cacheInput := fmt.Sprintf(
 		"%s|%s|%d|%d",
 		keyword,
@@ -118,7 +213,6 @@ func (r *ArticleRepository) ListArticles(
 	cacheHash := fmt.Sprintf("%x", sha256.Sum256([]byte(cacheInput)))
 	cacheKey := "articles:list:" + cacheVersion + ":" + cacheHash
 
-	// Mengecek apakah data tersedia di Redis.
 	if cacheAvailable {
 		cachedData, err := r.Redis.Get(ctx, cacheKey).Result()
 
@@ -129,12 +223,10 @@ func (r *ArticleRepository) ListArticles(
 				return articles, nil
 			}
 
-			// Menghapus cache yang formatnya tidak valid.
 			_ = r.Redis.Del(ctx, cacheKey).Err()
 		}
 	}
 
-	// Jika cache tidak tersedia, ambil data dari PostgreSQL.
 	query := `
 		SELECT
 			ar.id,
@@ -205,7 +297,6 @@ func (r *ArticleRepository) ListArticles(
 		return nil, fmt.Errorf("terjadi kesalahan saat membaca artikel: %w", err)
 	}
 
-	// Menyimpan hasil PostgreSQL ke Redis selama 60 detik.
 	if cacheAvailable {
 		jsonData, err := json.Marshal(articles)
 

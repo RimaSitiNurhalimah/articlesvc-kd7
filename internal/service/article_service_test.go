@@ -1,3 +1,4 @@
+
 package service
 
 import (
@@ -17,18 +18,22 @@ type mockArticleRepository struct {
 	lastAuthor     string
 	lastLimit      int
 	lastOffset     int
+	lastIdempotencyKey string
 }
 
 func (m *mockArticleRepository) CreateArticle(
 	ctx context.Context,
 	article model.Article,
-) (*model.Article, error) {
+	idempotencyKey string,
+) (*model.Article, bool, error) {
+	m.lastIdempotencyKey = idempotencyKey
+
 	if m.createError != nil {
-		return nil, m.createError
+		return nil, false, m.createError
 	}
 
 	m.createdArticle = &article
-	return &article, nil
+	return &article, true, nil
 }
 
 func (m *mockArticleRepository) ListArticles(
@@ -60,10 +65,18 @@ func TestCreateArticleSuccess(t *testing.T) {
 		AuthorID: 1,
 	}
 
-	result, err := svc.CreateArticle(context.Background(), article)
+	result, created, err := svc.CreateArticle(
+		context.Background(),
+		article,
+		"test-success-001",
+	)
 
 	if err != nil {
 		t.Fatalf("tidak seharusnya terjadi error: %v", err)
+	}
+
+	if !created {
+		t.Error("artikel seharusnya dibuat")
 	}
 
 	if result.Title != "Belajar Golang" {
@@ -72,6 +85,10 @@ func TestCreateArticleSuccess(t *testing.T) {
 
 	if result.Body != "Artikel backend" {
 		t.Errorf("isi tidak sesuai: %s", result.Body)
+	}
+
+	if repo.lastIdempotencyKey != "test-success-001" {
+		t.Error("Idempotency-Key tidak diteruskan ke repository")
 	}
 }
 
@@ -102,12 +119,34 @@ func TestCreateArticleValidation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			svc := NewArticleService(&mockArticleRepository{})
 
-			_, err := svc.CreateArticle(context.Background(), tt.article)
+			_, _, err := svc.CreateArticle(
+				context.Background(),
+				tt.article,
+				"test-validation-001",
+			)
 
 			if err == nil || err.Error() != tt.wantErr {
 				t.Fatalf("error yang diharapkan %q, didapat %v", tt.wantErr, err)
 			}
 		})
+	}
+}
+
+func TestCreateArticleMissingIdempotencyKey(t *testing.T) {
+	svc := NewArticleService(&mockArticleRepository{})
+
+	_, _, err := svc.CreateArticle(
+		context.Background(),
+		model.Article{
+			Title:    "Judul",
+			Body:     "Isi",
+			AuthorID: 1,
+		},
+		"",
+	)
+
+	if err == nil || err.Error() != "header Idempotency-Key wajib diisi" {
+		t.Fatalf("Idempotency-Key kosong seharusnya ditolak, didapat %v", err)
 	}
 }
 
@@ -117,11 +156,15 @@ func TestCreateArticleRepositoryError(t *testing.T) {
 	}
 	svc := NewArticleService(repo)
 
-	_, err := svc.CreateArticle(context.Background(), model.Article{
-		Title:    "Judul",
-		Body:     "Isi",
-		AuthorID: 1,
-	})
+	_, _, err := svc.CreateArticle(
+		context.Background(),
+		model.Article{
+			Title:    "Judul",
+			Body:     "Isi",
+			AuthorID: 1,
+		},
+		"test-error-001",
+	)
 
 	if err == nil {
 		t.Fatal("seharusnya mengembalikan error repository")

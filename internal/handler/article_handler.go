@@ -2,9 +2,12 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
+
+	"articlesvc-kd7/internal/repository"
 
 	"articlesvc-kd7/internal/model"
 	"articlesvc-kd7/internal/service"
@@ -41,6 +44,12 @@ func (h *ArticleHandler) CreateArticle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	idempotencyKey := r.Header.Get("Idempotency-Key")
+	if idempotencyKey == "" {
+		writeError(w, http.StatusBadRequest, "Header Idempotency-Key wajib diisi")
+		return
+	}
+
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	defer r.Body.Close()
 
@@ -54,16 +63,31 @@ func (h *ArticleHandler) CreateArticle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := r.Context()
-
-	result, err := h.Service.CreateArticle(ctx, article)
+	result, created, err := h.Service.CreateArticle(
+		r.Context(),
+		article,
+		idempotencyKey,
+	)
 	if err != nil {
+		if errors.Is(err, repository.ErrIdempotencyConflict) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, map[string]any{
-		"message": "Artikel berhasil dibuat",
+	statusCode := http.StatusCreated
+	message := "Artikel berhasil dibuat"
+
+	if !created {
+		statusCode = http.StatusOK
+		message = "Artikel sebelumnya sudah dibuat"
+	}
+
+	writeJSON(w, statusCode, map[string]any{
+		"message": message,
 		"data":    result,
 	})
 }

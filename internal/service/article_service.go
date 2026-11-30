@@ -1,3 +1,4 @@
+
 package service
 
 import (
@@ -10,7 +11,7 @@ import (
 
 // Interface agar repository bisa diganti mock saat unit test.
 type ArticleRepository interface {
-	CreateArticle(ctx context.Context, article model.Article) (*model.Article, error)
+	CreateArticle(ctx context.Context, article model.Article, idempotencyKey string) (*model.Article, bool, error)
 	ListArticles(ctx context.Context, keyword, author string, limit, offset int) ([]model.Article, error)
 }
 
@@ -24,27 +25,33 @@ func NewArticleService(repo ArticleRepository) *ArticleService {
 	}
 }
 
-// Membuat artikel baru.
+// Membuat artikel baru dengan dukungan idempotency.
 func (s *ArticleService) CreateArticle(
 	ctx context.Context,
 	article model.Article,
-) (*model.Article, error) {
+	idempotencyKey string,
+) (*model.Article, bool, error) {
 	article.Title = strings.TrimSpace(article.Title)
 	article.Body = strings.TrimSpace(article.Body)
+	idempotencyKey = strings.TrimSpace(idempotencyKey)
+
+	if idempotencyKey == "" {
+		return nil, false, errors.New("header Idempotency-Key wajib diisi")
+	}
 
 	if article.Title == "" {
-		return nil, errors.New("judul artikel wajib diisi")
+		return nil, false, errors.New("judul artikel wajib diisi")
 	}
 
 	if article.Body == "" {
-		return nil, errors.New("isi artikel wajib diisi")
+		return nil, false, errors.New("isi artikel wajib diisi")
 	}
 
 	if article.AuthorID <= 0 {
-		return nil, errors.New("author_id harus berupa angka positif")
+		return nil, false, errors.New("author_id harus berupa angka positif")
 	}
 
-	return s.Repository.CreateArticle(ctx, article)
+	return s.Repository.CreateArticle(ctx, article, idempotencyKey)
 }
 
 // Mengambil daftar artikel.
