@@ -1,0 +1,30 @@
+# Environment dan konfigurasi rahasia
+.env
+.env.*
+!.env.example
+
+# Go build output
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Dependencies
+vendor/
+
+# Test coverage
+coverage.out
+coverage.html
+
+# IDE dan editor
+.vscode/
+.idea/
+
+# Sistem operasi
+.DS_Store
+Thumbs.db
+
+# Log
+*.log

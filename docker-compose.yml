@@ -1,0 +1,33 @@
+
+services:
+  postgres:
+    image: postgres:17
+    container_name: articlesvc-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: article_user
+      POSTGRES_PASSWORD: article_password_dev
+      POSTGRES_DB: articlesvc_db
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U article_user -d articlesvc_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: articlesvc-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+
+volumes:
+  postgres_data:
+  redis_data:
