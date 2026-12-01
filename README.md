@@ -338,15 +338,71 @@ Catatan: integration test membutuhkan koneksi PostgreSQL dan Redis. Pastikan ked
 
 ## 10. AI Usage and Limitations
 
-ChatGPT digunakan sebagai alat bantu selama proses pengembangan, terutama untuk diskusi desain, peninjauan kode, debugging, dan penyusunan dokumentasi.
+**Source brief: PDF parsed directly**
 
-Penggunaan AI tidak menggantikan proses verifikasi. Setiap saran kode diperiksa kembali melalui pembacaan kode, kompilasi, dan pengujian.
+ChatGPT digunakan sebagai alat bantu selama pengerjaan assessment, meliputi eksplorasi desain, diskusi pemilihan teknologi, penyusunan kode awal, debugging, pengujian, dan dokumentasi.
 
-**Contoh keterbatasan yang ditemukan selama pengembangan:**
+Pengambilan keputusan desain tetap dilakukan berdasarkan pilihan dan persetujuan saya. Seluruh implementasi diperiksa kembali melalui pembacaan kode, pengujian, dan hasil eksekusi secara langsung.
 
-Pada perubahan interface repository untuk menambahkan parameter idempotency key, implementasi mock repository pada unit test belum mengikuti perubahan signature interface tersebut. Akibatnya, pengujian tidak dapat dikompilasi sampai mock diperbarui agar sesuai dengan interface terbaru.
+### 10.1 Assessment Naming Requirements
 
-Perbaikannya dilakukan dengan menyesuaikan mock repository dan test agar menerima parameter idempotency key serta mengembalikan tiga nilai sesuai interface terbaru.
+Persyaratan penamaan khusus dari assessment telah diterapkan:
+- Go module: `articlesvc-kd7`
+- Main article table: `articles_kd7`
+- README Build ID: `kd7`
 
-Pengalaman tersebut menunjukkan bahwa saran perubahan kode perlu diperiksa terhadap seluruh bagian yang bergantung pada interface, bukan hanya file yang sedang diubah.
+### 10.2 Design Questions and Decisions
 
+Berikut pertanyaan desain yang dibahas selama pengerjaan assessment beserta keputusan yang dipilih:
+
+1. **Database dan alasan:** PostgreSQL dipilih karena mendukung relational data, SQL, indexing, full-text search, dan analisis query plan.
+2. **API protocol:** REST API dipilih karena sederhana dan sesuai untuk layanan artikel.
+3. **Schema dan indexes:** Menggunakan tabel `authors`, `articles_kd7`, dan `idempotency_keys`. Index yang digunakan adalah B-tree pada `created_at`, composite B-tree pada `author_id` dan `created_at`, serta GIN pada `search_vector`. Distribusi author yang tidak merata ditangani dengan indexing dan pengujian data skew.
+4. **Author dengan nama sama:** Filter nama author mencakup seluruh author ID yang memiliki nama tersebut, bukan hanya satu ID.
+5. **Pencarian bahasa Indonesia dan Inggris:** PostgreSQL Full-Text Search dengan konfigurasi `simple`, tanpa stemming khusus bahasa.
+6. **Pagination:** Menggunakan `LIMIT` dan `OFFSET` berdasarkan nomor halaman.
+7. **Perubahan judul dan isi artikel:** Kolom generated `search_vector` mengikuti perubahan judul dan isi secara otomatis. Namun, endpoint untuk mengedit artikel belum diimplementasikan.
+8. **Caching:** Redis digunakan dengan cache key berversi dan TTL 60 detik untuk mengurangi pembacaan berulang.
+9. **Validasi, error handling, dan idempotency:** Validasi input dilakukan pada service, sedangkan `Idempotency-Key` disimpan di PostgreSQL untuk mencegah pembuatan artikel duplikat akibat pengulangan request.
+10. **Testing:** Menggunakan unit test dan integration test.
+11. **Observability dan deployment:** Menggunakan structured request logging, health check, serta Docker Compose. Metrics endpoint belum diimplementasikan.
+
+### 10.3 Real AI Failure and Correction
+
+Salah satu keterbatasan yang ditemukan pada kode integration test berbantuan AI adalah penggunaan nilai `Idempotency-Key` yang tetap atau hard-coded.
+
+**Prompt excerpt (ringkasan):**
+
+Meminta bantuan membuat dan memeriksa integration test untuk endpoint `POST /articles`, termasuk memastikan artikel berhasil dibuat.
+
+**AI-assisted initial implementation:**
+
+Integration test menggunakan key tetap:
+
+`integration-test-create-001`
+
+Pendekatan ini tidak cocok untuk pengujian berulang karena key yang sama sudah tersimpan di database setelah pengujian pertama.
+
+**Evidence:**
+
+Saat integration test dijalankan kembali, server mengenali key tersebut sebagai request yang sudah pernah diproses dan mengembalikan HTTP `200` sebagai hasil replay. Test mengharapkan HTTP `201` untuk pembuatan artikel baru sehingga pengujian gagal.
+
+**Correction:**
+
+Saya memperbaiki integration test dengan membuat Idempotency-Key unik pada setiap eksekusi menggunakan timestamp:
+
+`fmt.Sprintf("integration-test-create-%d", time.Now().UnixNano())`
+
+Setelah perbaikan, `go test ./... -v` berhasil dijalankan. Seluruh 7 unit test dan 3 integration test lulus.
+
+Kejadian ini menunjukkan bahwa kode yang dihasilkan atau dibantu AI tetap perlu diuji dalam kondisi nyata, termasuk ketika test dijalankan berulang kali.
+
+### 10.4 Current Limitations
+
+Beberapa hal yang belum diimplementasikan pada versi ini:
+- Endpoint untuk memperbarui artikel belum tersedia.
+- Metrics endpoint belum tersedia.
+- Pagination belum memiliki perlindungan khusus terhadap nilai OFFSET yang sangat besar.
+- Pengukuran benchmark dilakukan pada lingkungan lokal dan tidak menjamin performa yang sama pada lingkungan produksi.
+
+AI digunakan sebagai alat bantu, bukan pengganti pemahaman dan tanggung jawab saya terhadap implementasi akhir.
