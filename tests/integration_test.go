@@ -3,9 +3,11 @@ package tests
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"articlesvc-kd7/internal/cache"
 	"articlesvc-kd7/internal/config"
@@ -54,27 +56,53 @@ func TestArticleAPIIntegration(t *testing.T) {
 			"author_id": 1,
 		}
 
-		jsonBody, _ := json.Marshal(body)
-		req := httptest.NewRequest(http.MethodPost, "/articles", bytes.NewBuffer(jsonBody))
+		jsonBody, err := json.Marshal(body)
+		if err != nil {
+			t.Fatalf("gagal membuat JSON: %v", err)
+		}
+
+		req := httptest.NewRequest(
+			http.MethodPost,
+			"/articles",
+			bytes.NewBuffer(jsonBody),
+		)
+
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Idempotency-Key", "integration-test-create-001")
+
+		// Membuat idempotency key unik setiap test dijalankan.
+		idempotencyKey := fmt.Sprintf(
+			"integration-test-create-%d",
+			time.Now().UnixNano(),
+		)
+		req.Header.Set("Idempotency-Key", idempotencyKey)
 
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusCreated {
-			t.Fatalf("status seharusnya 201, didapat %d: %s", rec.Code, rec.Body.String())
+			t.Fatalf(
+				"status seharusnya 201, didapat %d: %s",
+				rec.Code,
+				rec.Body.String(),
+			)
 		}
 	})
 
 	t.Run("GET daftar artikel berhasil", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/articles?page=1&limit=10", nil)
+		req := httptest.NewRequest(
+			http.MethodGet,
+			"/articles?page=1&limit=10",
+			nil,
+		)
 
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusOK {
-			t.Fatalf("status seharusnya 200, didapat %d", rec.Code)
+			t.Fatalf(
+				"status seharusnya 200, didapat %d",
+				rec.Code,
+			)
 		}
 
 		var response map[string]any
@@ -94,15 +122,27 @@ func TestArticleAPIIntegration(t *testing.T) {
 			"author_id": 1,
 		}
 
-		jsonBody, _ := json.Marshal(body)
-		req := httptest.NewRequest(http.MethodPost, "/articles", bytes.NewBuffer(jsonBody))
+		jsonBody, err := json.Marshal(body)
+		if err != nil {
+			t.Fatalf("gagal membuat JSON: %v", err)
+		}
+
+		req := httptest.NewRequest(
+			http.MethodPost,
+			"/articles",
+			bytes.NewBuffer(jsonBody),
+		)
+
 		req.Header.Set("Content-Type", "application/json")
 
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("status seharusnya 400, didapat %d", rec.Code)
+			t.Fatalf(
+				"status seharusnya 400, didapat %d",
+				rec.Code,
+			)
 		}
 	})
 }
