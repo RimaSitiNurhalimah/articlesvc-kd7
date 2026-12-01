@@ -14,6 +14,15 @@ Pengujian dilakukan menggunakan lingkungan lokal dengan spesifikasi:
 
 ## 2. Benchmark Summary
 
+| Skenario | Rows Returned | Execution Time | Index |
+|---|---:|---:|---|
+| Daftar artikel terbaru | 10 | 0.723 ms | idx_articles_created_at |
+| Author utama (ID 1) | 10 | 0.282 ms | idx_articles_author_created |
+| Author long-tail (ID 2) | 10 | 0.481 ms | idx_articles_author_created |
+| Full-text search (`optimization`) | 500.000 | 1151.829 ms | idx_articles_search_vector (GIN) |
+
+Kolom Rows Returned menunjukkan jumlah baris yang dikembalikan oleh query setelah penerapan LIMIT. Pada skenario full-text search, terdapat 500.000 baris yang cocok sebelum penerapan LIMIT 10 pada hasil akhir API.
+
 | Skenario | Execution Time | Index |
 |---|---:|---|
 | Daftar artikel terbaru | 0.723 ms | idx_articles_created_at |

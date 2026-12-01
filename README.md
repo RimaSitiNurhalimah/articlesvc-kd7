@@ -276,20 +276,14 @@ Dataset dibuat menggunakan `generate_series()` PostgreSQL.
 
 ### 8.3 Benchmark Results
 
-Pengujian dilakukan menggunakan `EXPLAIN (ANALYZE, BUFFERS)`.
+| Skenario | Rows Returned | Execution Time |
+|---|---:|---:|
+| Daftar artikel terbaru | 10 | 0.723 ms |
+| Filter author utama (ID 1) | 10 | 0.282 ms |
+| Filter author long-tail (ID 2) | 10 | 0.481 ms |
+| Full-text search (`optimization`) | 500.000 | 1151.829 ms |
 
-| Skenario | Execution Time |
-|---|---:|
-| Daftar artikel terbaru | 0,723 ms |
-| Filter author utama (ID 1) | 0,282 ms |
-| Filter author long-tail (ID 2) | 0,481 ms |
-| Full-text search `optimization` | 1.151,829 ms |
-
-Pada pencarian `optimization`, PostgreSQL menggunakan GIN index `idx_articles_search_vector` melalui Bitmap Index Scan dan Bitmap Heap Scan. Query menghasilkan 500.000 baris yang cocok.
-
-Waktu pencarian lebih tinggi karena jumlah artikel yang cocok sangat besar sehingga PostgreSQL perlu membaca banyak halaman data.
-
-Hasil benchmark merupakan pengukuran pada lingkungan pengujian lokal dan bukan jaminan performa pada lingkungan produksi.
+Kolom Rows Returned menunjukkan jumlah baris yang dikembalikan oleh query benchmark. Pada skenario daftar artikel dan filter author, query dibatasi menggunakan LIMIT 10. Sementara itu, query full-text search menghasilkan 500.000 baris yang cocok dengan kata kunci `optimization`.
 
 ### 8.4 Raw EXPLAIN Outputs
 
@@ -369,7 +363,7 @@ Berikut pertanyaan desain yang dibahas selama pengerjaan assessment beserta kepu
 
 ### 10.3 Real AI Failure and Correction
 
-Salah satu keterbatasan yang ditemukan pada kode integration test berbantuan AI adalah penggunaan nilai `Idempotency-Key` yang tetap atau hard-coded.
+ChatGPT digunakan untuk membantu proses implementasi dan pemeriksaan integration test pada endpoint `POST /articles`.
 
 **Prompt excerpt (ringkasan):**
 
@@ -395,7 +389,11 @@ Saya memperbaiki integration test dengan membuat Idempotency-Key unik pada setia
 
 Setelah perbaikan, `go test ./... -v` berhasil dijalankan. Seluruh 7 unit test dan 3 integration test lulus.
 
-Kejadian ini menunjukkan bahwa kode yang dihasilkan atau dibantu AI tetap perlu diuji dalam kondisi nyata, termasuk ketika test dijalankan berulang kali.
+**Lesson Learned:**
+
+Saran dan kode yang dibantu AI tetap harus diperiksa melalui pengujian langsung. Implementasi yang terlihat berhasil pada pengujian pertama belum tentu aman ketika dijalankan berulang kali.
+
+Salah satu keterbatasan yang ditemukan pada kode integration test berbantuan AI adalah penggunaan nilai `Idempotency-Key` yang tetap atau hard-coded.
 
 ### 10.4 Current Limitations
 
